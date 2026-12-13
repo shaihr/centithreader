@@ -137,7 +137,7 @@
     document.documentElement.setAttribute("data-theme", isDark ? "dark" : "light");
     el.themeIconMoon.hidden = isDark;
     el.themeIconSun.hidden = !isDark;
-    el.metaThemeColor.setAttribute("content", isDark ? "#191715" : "#F5F0E6");
+    el.metaThemeColor.setAttribute("content", isDark ? "#131520" : "#FDF7FA");
     if (persist) {
       localStorage.setItem(STORAGE_KEYS.THEME, isDark ? "dark" : "light");
     }
@@ -520,8 +520,7 @@
     const posInThread = msgIdxInThread + 1;
 
     // Top bar & progress indicator
-    const totalThreads = state.archive.threads?.length || 0;
-    el.topThreadIndicator.textContent = `Threads (${totalThreads})`;
+    el.topThreadIndicator.textContent = "Threads";
     const pct = totalInThread <= 1 ? 100 : Math.max(2, (posInThread / totalInThread) * 100);
     el.threadProgressFill.style.width = `${pct}%`;
 

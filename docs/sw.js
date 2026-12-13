@@ -1,4 +1,4 @@
-const SHELL_CACHE = "centithreader-shell-v2";
+const SHELL_CACHE = "centithreader-shell-v4";
 const DATA_CACHE = "centithreader-data-v1";
 
 const SHELL_ASSETS = [
@@ -59,7 +59,7 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Encrypted archive: if requested with `?v=hash` and not yet cached under that URL, fetch & store
+  // Encrypted archive: serve cached versioned hash immediately, or fetch & cache
   if (url.pathname.endsWith("/data/archive.enc")) {
     event.respondWith(
       caches.open(DATA_CACHE).then(async (cache) => {
@@ -84,11 +84,11 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Google Fonts & static app shell: stale-while-revalidate for instant offline boot
+  // Google Fonts: cache-first for fast offline typography
   const isGoogleFont =
     url.hostname === "fonts.googleapis.com" || url.hostname === "fonts.gstatic.com";
 
-  if (url.origin === self.location.origin || isGoogleFont) {
+  if (isGoogleFont) {
     event.respondWith(
       caches.open(SHELL_CACHE).then(async (cache) => {
         const cached = await cache.match(req);
@@ -101,6 +101,26 @@ self.addEventListener("fetch", (event) => {
           })
           .catch(() => cached);
         return cached || networkPromise;
+      })
+    );
+    return;
+  }
+
+  // App shell (HTML/CSS/JS/icons): network-first when online, instant cache fallback offline
+  if (url.origin === self.location.origin) {
+    event.respondWith(
+      caches.open(SHELL_CACHE).then(async (cache) => {
+        try {
+          const fresh = await fetch(req);
+          if (fresh && fresh.ok) {
+            cache.put(req, fresh.clone());
+          }
+          return fresh;
+        } catch {
+          const cached = await cache.match(req);
+          if (cached) return cached;
+          return cache.match("./index.html");
+        }
       })
     );
   }
