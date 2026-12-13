@@ -1,0 +1,24 @@
+# Security: NEVER commit plaintext emails, caches, credentials, or passphrases
+credentials.json
+client_secret*.json
+token.json
+*.mbox
+*.eml
+*.sqlite
+*.sqlite3
+*.db
+.env
+.env.*
+passphrase.txt
+raw_export*.json
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# OS / Editor
+.DS_Store
+Thumbs.db
