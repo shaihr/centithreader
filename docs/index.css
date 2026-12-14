@@ -1,20 +1,9 @@
 /* ==========================================================================
-   Centithreader Design System — "Sunlit Prism & Joyful Letters"
-   Vibrant, cheerful rainbow-kissed palette with crisp reading ergonomics
+   Centithreader Design System — "Sunlit Letters"
+   Vibrant, cheerful palette with crisp reading ergonomics
    ========================================================================== */
 
 :root {
-  /* Rainbow Spectrum Ribbon */
-  --rainbow-gradient: linear-gradient(
-    90deg,
-    #ff476f 0%,
-    #ff8c2b 20%,
-    #ffc818 40%,
-    #18c27c 60%,
-    #2894ff 80%,
-    #9d4edd 100%
-  );
-
   /* Color Palette — Sunlit Airy Canvas & Crisp White Sheets (Light) */
   --bg-canvas: hsl(330, 50%, 98%);
   --bg-canvas-elevated: hsl(250, 45%, 98.5%);
@@ -212,8 +201,8 @@ button {
   top: 0;
   left: 0;
   right: 0;
-  height: 5px;
-  background: var(--rainbow-gradient);
+  height: 4px;
+  background: linear-gradient(90deg, #ff476f 0%, #ff8c2b 100%);
 }
 
 .unlock-seal {
@@ -406,16 +395,6 @@ button {
   border-bottom: 1px solid var(--border-hairline);
 }
 
-.top-bar::before {
-  content: "";
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: 3px;
-  background: var(--rainbow-gradient);
-}
-
 .top-bar-inner {
   max-width: 820px;
   height: 100%;
@@ -563,20 +542,6 @@ button {
   box-shadow: var(--shadow-sheet);
   overflow: hidden;
   transition: opacity 140ms ease;
-}
-
-/* Joyful rainbow ribbon showing 1..100 progress inside the current thread */
-.thread-progress-track {
-  width: 100%;
-  height: 5px;
-  background: var(--bg-subtle);
-  overflow: hidden;
-}
-
-.thread-progress-fill {
-  height: 100%;
-  background: var(--rainbow-gradient);
-  transition: width 240ms var(--ease-out);
 }
 
 .letter-header {

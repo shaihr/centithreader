@@ -65,7 +65,6 @@
     statusBannerActionBtn: document.getElementById("status-banner-action-btn"),
 
     letterCard: document.getElementById("letter-card"),
-    threadProgressFill: document.getElementById("thread-progress-fill"),
     openCurrentThreadListBtn: document.getElementById("open-current-thread-list-btn"),
     threadKickerText: document.getElementById("thread-kicker-text"),
     threadDateSpan: document.getElementById("thread-date-span"),
@@ -519,10 +518,8 @@
     const totalInThread = thread.messages.length;
     const posInThread = msgIdxInThread + 1;
 
-    // Top bar & progress indicator
+    // Top bar indicator
     el.topThreadIndicator.textContent = "Threads";
-    const pct = totalInThread <= 1 ? 100 : Math.max(2, (posInThread / totalInThread) * 100);
-    el.threadProgressFill.style.width = `${pct}%`;
 
     // Letter header
     const threadLabel = totalInThread >= 50 ? `Centithread #${thread.num}` : `Thread #${thread.num}`;

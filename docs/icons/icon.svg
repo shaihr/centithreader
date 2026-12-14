@@ -1,22 +1,14 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
   <defs>
-    <linearGradient id="rainbow" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#FF476F"/>
-      <stop offset="22%" stop-color="#FF8C2B"/>
-      <stop offset="44%" stop-color="#FFC818"/>
-      <stop offset="66%" stop-color="#18C27C"/>
-      <stop offset="84%" stop-color="#2894FF"/>
-      <stop offset="100%" stop-color="#9D4EDD"/>
-    </linearGradient>
-    <linearGradient id="seal" x1="0%" y1="0%" x2="100%" y2="100%">
+    <linearGradient id="sunrise" x1="0%" y1="0%" x2="100%" y2="100%">
       <stop offset="0%" stop-color="#FF476F"/>
       <stop offset="100%" stop-color="#FF8C2B"/>
     </linearGradient>
   </defs>
-  <rect width="512" height="512" rx="112" fill="url(#rainbow)"/>
-  <rect x="28" y="28" width="456" height="456" rx="92" fill="#FFFFFF"/>
+  <rect width="512" height="512" rx="112" fill="#FFE6EE"/>
+  <rect x="36" y="36" width="440" height="440" rx="88" fill="#FFFFFF" stroke="#FFD0DF" stroke-width="6"/>
   <path d="M116 162h280c13.255 0 24 10.745 24 24v164c0 13.255-10.745 24-24 24H116c-13.255 0-24-10.745-24-24V186c0-13.255 10.745-24 24-24z" fill="#FFF7FA" stroke="#EB2F64" stroke-width="14" stroke-linejoin="round"/>
   <path d="M98 174l158 112 158-112" fill="none" stroke="#EB2F64" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="256" cy="280" r="38" fill="url(#seal)"/>
+  <circle cx="256" cy="280" r="38" fill="url(#sunrise)"/>
   <text x="256" y="289" text-anchor="middle" font-family="Georgia, serif" font-weight="700" font-size="26" fill="#FFFFFF">100</text>
 </svg>
