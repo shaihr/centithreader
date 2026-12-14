@@ -178,9 +178,20 @@ def get_valid_access_token(
         def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
             return
 
-    server = HTTPServer(("127.0.0.1", 0), _CallbackHandler)
-    port = server.server_address[1]
-    redirect_uri = f"http://127.0.0.1:{port}/"
+    server: HTTPServer | None = None
+    if manual_auth:
+        configured_uris = client.get("redirect_uris") or []
+        local_uris = [
+            u for u in configured_uris if u.startswith("http://localhost") or u.startswith("http://127.0.0.1")
+        ]
+        if local_uris and local_uris[0] not in {"http://localhost", "http://127.0.0.1"}:
+            redirect_uri = local_uris[0]
+        else:
+            redirect_uri = "http://127.0.0.1:8085/"
+    else:
+        server = HTTPServer(("127.0.0.1", 0), _CallbackHandler)
+        port = server.server_address[1]
+        redirect_uri = f"http://127.0.0.1:{port}/"
 
     query = urllib.parse.urlencode(
         {
@@ -197,27 +208,33 @@ def get_valid_access_token(
     )
     full_auth_url = f"{auth_uri}?{query}"
 
-    print("\nAuthorize read-only Gmail access in your browser:")
-    print(f"\n  {full_auth_url}\n")
-
     if manual_auth:
-        server.server_close()
-        pasted = input(
-            "After approving, paste the full localhost redirect URL (or code) from your browser bar:\n> "
-        ).strip()
+        print("\n1. Open this link in your browser and approve read-only Gmail access:")
+        print(f"\n   {full_auth_url}\n")
+        print(
+            "2. After clicking Allow, your browser will redirect to a '127.0.0.1 / This site can't be reached' page.\n"
+            "   (That is completely normal when running in Google Colab!)\n"
+            "3. Copy the ENTIRE URL from your browser's address bar (starting with http://127.0.0.1... or http://localhost...) and paste it below:\n"
+        )
+        pasted = input("Paste full redirect URL here: ").strip()
         if pasted.startswith("http://") or pasted.startswith("https://"):
             qs = urllib.parse.parse_qs(urllib.parse.urlparse(pasted).query)
+            if "error" in qs:
+                raise RuntimeError(f"Google OAuth error: {qs['error'][0]}")
             if qs.get("state", [""])[0] != oauth_state:
-                raise RuntimeError("OAuth state mismatch in pasted URL.")
+                raise RuntimeError("OAuth state mismatch in pasted URL (make sure you pasted the latest link).")
             code = qs.get("code", [""])[0]
         else:
             code = pasted
     else:
+        print("\nAuthorize read-only Gmail access in your browser:")
+        print(f"\n  {full_auth_url}\n")
         try:
             webbrowser.open(full_auth_url)
         except Exception:
             pass
         print(f"Waiting for browser callback on {redirect_uri} (Ctrl+C to cancel)...")
+        assert server is not None
         try:
             while not captured:
                 server.handle_request()

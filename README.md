@@ -24,7 +24,23 @@ A private, offline-first Progressive Web App (PWA) for reading, searching, and r
 
 ---
 
-## Quick Start
+## Quick Start — Option 1: Google Colab (Zero Python Install Needed)
+
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/shaihr/centithreader/blob/main/colab_sync.ipynb)
+
+You don't need Python installed on your laptop—[`colab_sync.ipynb`](colab_sync.ipynb) runs entirely in Google Colab and stores your private OAuth token & SQLite message cache inside your own Google Drive (`MyDrive/centithreader_private/`) so future updates take ~10 seconds.
+
+### One-Time Checklist in Your GCP Project (`emaildownloader-439618`)
+
+1. **Enable Gmail API:** [Open Gmail API in `emaildownloader-439618`](https://console.cloud.google.com/apis/library/gmail.googleapis.com?project=emaildownloader-439618) and make sure it says **API Enabled**.
+2. **OAuth Consent / Test User:** [Open OAuth Consent Screen](https://console.cloud.google.com/apis/credentials/consent?project=emaildownloader-439618) and ensure your own Gmail address is listed under **Test users** (or the app is published).
+3. **Download Desktop OAuth JSON:** [Open Credentials](https://console.cloud.google.com/apis/credentials?project=emaildownloader-439618) → if you don't already have an OAuth 2.0 Client ID of type **Desktop app**, click **+ Create Credentials → OAuth client ID → Desktop app**, then click the **Download JSON** icon (`client_secret_...json`).
+4. **(Optional, for 1-click auto-publish from Colab):** Create a [GitHub Fine-Grained Personal Access Token](https://github.com/settings/personal-access-tokens/new) scoped **only** to `shaihr/centithreader` with **Repository permissions → Contents: Read and write**, and save it in Colab's left-sidebar **`🔑 Secrets`** tab as `GITHUB_TOKEN` (along with `FRIEND_EMAIL` and `CENTITHREADER_PASSPHRASE`).
+5. Open [`colab_sync.ipynb`](https://colab.research.google.com/github/shaihr/centithreader/blob/main/colab_sync.ipynb) in Colab and run Steps 1–4!
+
+---
+
+## Quick Start — Option 2: Local Python CLI
 
 ### 1. Install the single Python dependency
 
@@ -34,55 +50,21 @@ pip install -r requirements.txt
 
 ### 2. Generate a strong shared passphrase
 
-Because `docs/data/archive.enc` will be served from static hosting, pick a high-entropy passphrase to share once with your friend:
-
 ```bash
 python3 centithread.py keygen
 ```
 
-Save the chosen passphrase in your password manager. When you and your friend open the web app on your phones, check **"Remember on this device"** to unlock automatically on future visits (even offline).
-
----
-
-### 3. Connect Your Emails (Choose Option A or Option B)
-
-#### Option A: Direct Incremental Gmail Sync (Recommended)
-
-One-time Google Cloud Desktop OAuth setup (~4 minutes, free):
-
-1. Open the [Google Cloud Console](https://console.cloud.google.com/) and create a new project (e.g. `centithreader-local`).
-2. Go to **APIs & Services → Library**, search for **Gmail API**, and click **Enable**.
-3. Go to **APIs & Services → OAuth consent screen**:
-   - Choose **External**, fill in an app name (`Centithreader Sync`) and your email.
-   - Under **Scopes**, add `https://www.googleapis.com/auth/gmail.readonly` (optional at this screen).
-   - Under **Audience / Test users**, click **Add Users** and add **your own Gmail address**. (Leave the app in *Testing* mode—no Google verification required for personal Desktop scripts; note that if a Testing token ever expires, running `python3 centithread.py auth` refreshes it in one click, or clicking *Publish App* without verification keeps personal tokens long-lived for your own account.)
-4. Go to **APIs & Services → Credentials → Create Credentials → OAuth client ID**:
-   - Application type: **Desktop app**
-   - Download the JSON file (e.g. `~/Downloads/client_secret_....json`).
-5. Authorize locally (copies credentials safely into `~/.centithreader/credentials.json`):
+### 3. Authorize & Sync
 
 ```bash
+# First time: point to the Desktop OAuth JSON downloaded from GCP project emaildownloader-439618
 python3 centithread.py auth --credentials ~/Downloads/client_secret_*.json
-```
 
-6. Run your first sync & encrypt `docs/data/archive.enc`:
-
-```bash
+# Sync 1-on-1 emails, encrypt docs/data/archive.enc, and push
 python3 centithread.py sync --friend your.friend@gmail.com --push
 ```
 
-*(Optional flags: `--my-name "Shai" --friend-name "Amir"` to customize display names.)*
-
-#### Option B: Import from Google Takeout `.mbox` (Zero OAuth Setup)
-
-If you prefer exporting an `.mbox` file from [Google Takeout](https://takeout.google.com/) (select **Mail** only):
-
-```bash
-python3 centithread.py import-mbox ~/Downloads/Takeout/Mail/All\ mail*.mbox \
-  --me your.email@gmail.com \
-  --friend your.friend@gmail.com \
-  --push
-```
+*(Alternative without OAuth: export Mail from [Google Takeout](https://takeout.google.com/) and run `python3 centithread.py import-mbox Takeout.mbox --me you@gmail.com --friend friend@gmail.com --push`.)*
 
 ---
 
