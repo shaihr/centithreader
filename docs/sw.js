@@ -1,4 +1,4 @@
-const SHELL_CACHE = "centithreader-shell-v5";
+const SHELL_CACHE = "centithreader-shell-v6";
 const DATA_CACHE = "centithreader-data-v1";
 
 const SHELL_ASSETS = [

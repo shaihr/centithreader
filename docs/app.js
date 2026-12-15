@@ -75,6 +75,8 @@
     messageDateDelta: document.getElementById("message-date-delta"),
     letterBody: document.getElementById("letter-body"),
     archiveSummaryFooter: document.getElementById("archive-summary-footer"),
+    shareLetterBtn: document.getElementById("share-letter-btn"),
+    shareInviteBtn: document.getElementById("share-invite-btn"),
     fontDecreaseBtn: document.getElementById("font-decrease-btn"),
     fontIncreaseBtn: document.getElementById("font-increase-btn"),
 
@@ -1227,6 +1229,28 @@
       showToast("Archive locked");
     });
 
+    el.shareLetterBtn?.addEventListener("click", () => {
+      if (!state.flatMessages.length) return;
+      const entry = state.flatMessages[state.currentGlobalIdx];
+      const base = `${window.location.origin}${window.location.pathname}`;
+      const url = `${base}#m=${encodeURIComponent(entry.msg.id)}`;
+      const title = `Centithreader · Thread #${entry.thread.num} (#${entry.msgIdxInThread + 1})`;
+      shareOrCopyUrl(url, title, "Copied link to this letter");
+    });
+
+    el.shareInviteBtn?.addEventListener("click", () => {
+      if (!state.activePassphrase) return;
+      const base = `${window.location.origin}${window.location.pathname}`;
+      const entry = state.flatMessages[state.currentGlobalIdx];
+      const msgSuffix = entry ? `&m=${encodeURIComponent(entry.msg.id)}` : "";
+      const url = `${base}#key=${encodeURIComponent(state.activePassphrase)}${msgSuffix}`;
+      shareOrCopyUrl(
+        url,
+        "Centithreader",
+        "Copied WhatsApp unlock link (passphrase included)"
+      );
+    });
+
     // Browser Back/Forward support across visited letters
     window.addEventListener("popstate", () => {
       if (state.suppressHashChange || !state.archive) return;
@@ -1289,10 +1313,76 @@
   }
 
   /* ========================================================================
+     WhatsApp / URL Fragment Sharing Helpers (`#key=...` never leaves browser)
+     ======================================================================== */
+
+  function parseAndScrubUrlFragment() {
+    const rawHash = window.location.hash;
+    if (!rawHash || rawHash.length <= 1) return { key: null, msgId: null };
+
+    let extractedKey = null;
+    let extractedMsgId = null;
+
+    for (const part of rawHash.slice(1).split("&")) {
+      const eqIdx = part.indexOf("=");
+      if (eqIdx === -1) continue;
+      const k = part.slice(0, eqIdx).trim().toLowerCase();
+      const rawVal = part.slice(eqIdx + 1);
+      let decoded = rawVal;
+      try {
+        decoded = decodeURIComponent(rawVal);
+      } catch {
+        decoded = rawVal;
+      }
+      if ((k === "key" || k === "pw") && decoded) {
+        extractedKey = decoded;
+      } else if (k === "m" && decoded) {
+        extractedMsgId = decoded;
+      }
+    }
+
+    if (extractedKey) {
+      // Immediately scrub `#key=...` from URL bar & browser history before any network call
+      const cleanHash = extractedMsgId ? `#m=${encodeURIComponent(extractedMsgId)}` : "";
+      const cleanUrl = `${window.location.pathname}${window.location.search}${cleanHash}`;
+      window.history.replaceState(null, "", cleanUrl);
+    }
+
+    return { key: extractedKey, msgId: extractedMsgId };
+  }
+
+  async function shareOrCopyUrl(url, title, copiedMessage) {
+    const isTouchDevice = navigator.maxTouchPoints > 0;
+    if (isTouchDevice && typeof navigator.share === "function") {
+      try {
+        await navigator.share({ title, url });
+        return;
+      } catch (err) {
+        if (err && err.name === "AbortError") return;
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(url);
+      showToast(copiedMessage);
+    } catch {
+      const ta = document.createElement("textarea");
+      ta.value = url;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      ta.remove();
+      showToast(copiedMessage);
+    }
+  }
+
+  /* ========================================================================
      Boot Sequence & Service Worker Registration
      ======================================================================== */
 
   async function boot() {
+    const { key: hashPassphrase } = parseAndScrubUrlFragment();
     initPreferences();
     bindEvents();
 
@@ -1313,9 +1403,9 @@
       return;
     }
 
-    const savedPassphrase = localStorage.getItem(STORAGE_KEYS.PASSPHRASE);
-    if (savedPassphrase) {
-      await attemptUnlock(savedPassphrase, true);
+    const initialPassphrase = hashPassphrase || localStorage.getItem(STORAGE_KEYS.PASSPHRASE);
+    if (initialPassphrase) {
+      await attemptUnlock(initialPassphrase, true);
       checkForBackgroundArchiveUpdate();
     } else {
       el.passphraseInput.focus();
