@@ -238,9 +238,16 @@ class _HTMLToTextParser(HTMLParser):
 
 def html_to_clean_text(raw_html: str) -> str:
     parser = _HTMLToTextParser()
-    parser.feed(raw_html)
-    parser.close()
-    return parser.get_text()
+    try:
+        parser.feed(raw_html)
+        parser.close()
+        return parser.get_text()
+    except Exception:
+        # Fallback for severely malformed legacy SGML/HTML declarations
+        stripped = re.sub(r"(?is)<(script|style|head).*?>.*?</\1>", " ", raw_html)
+        stripped = re.sub(r"(?i)<br\s*/?>|</p>|</div>|</tr>|</li>", "\n", stripped)
+        stripped = re.sub(r"<[^>]+>", "", stripped)
+        return html.unescape(stripped).replace("\xa0", " ")
 
 
 def _normalize_for_match(s: str) -> str:
@@ -355,8 +362,12 @@ def strip_quoted_replies(raw_text: str) -> str:
 
 
 def _decode_gmail_b64(data: str) -> bytes:
-    padded = data + "=" * (-len(data) % 4)
-    return base64.urlsafe_b64decode(padded)
+    cleaned = re.sub(r"\s+", "", data)
+    padded = cleaned + "=" * (-len(cleaned) % 4)
+    try:
+        return base64.urlsafe_b64decode(padded)
+    except Exception:
+        return base64.b64decode(padded.replace("-", "+").replace("_", "/"), validate=False)
 
 
 def extract_body_from_gmail_payload(payload: dict[str, Any]) -> str:

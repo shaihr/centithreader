@@ -2,15 +2,24 @@
 
 from __future__ import annotations
 
+import base64
 import email.message
+import io
+import json
 import mailbox
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
+import urllib.error
 
 from centithreader_cli.crypto import decrypt_archive, encrypt_archive, generate_passphrase
-from centithreader_cli.gmail_sync import import_from_mbox
+from centithreader_cli.gmail_sync import (
+    _is_gmail_rate_limit_http_error,
+    import_from_mbox,
+    sync_from_gmail,
+)
 from centithreader_cli.parser import (
     canonical_email,
     clean_subject,
@@ -266,7 +275,102 @@ class ParserAndCryptoTests(unittest.TestCase):
             finally:
                 ephemeral_cache.close()
 
+    def test_gmail_threads_batching_and_403_quota_retry(self) -> None:
+        exact_403_body = json.dumps(
+            {
+                "error": {
+                    "code": 403,
+                    "message": "Quota exceeded for quota metric 'Total Query Cost' and limit 'Units per minute per user'",
+                    "errors": [{"reason": "rateLimitExceeded"}],
+                    "status": "PERMISSION_DENIED",
+                }
+            }
+        )
+        self.assertTrue(_is_gmail_rate_limit_http_error(403, exact_403_body))
+        self.assertFalse(_is_gmail_rate_limit_http_error(403, '{"error":{"message":"Invalid scope"}}'))
+
+        def b64(text: str) -> str:
+            return base64.urlsafe_b64encode(text.encode("utf-8")).decode("ascii")
+
+        called_urls: list[str] = []
+        threw_403_once = {"done": False}
+
+        def fake_urlopen(req: object, timeout: float = 40) -> object:
+            url = getattr(req, "full_url")
+            called_urls.append(url)
+            if "/profile" in url:
+                payload = {"emailAddress": "shai@gmail.com"}
+            elif "/messages?" in url:
+                # 3 messages in the same centithread -> must batch into 1 `threads/t100` call!
+                payload = {
+                    "messages": [
+                        {"id": "m1", "threadId": "t100"},
+                        {"id": "m2", "threadId": "t100"},
+                        {"id": "m3", "threadId": "t100"},
+                    ]
+                }
+            elif "/threads/t100" in url:
+                if not threw_403_once["done"]:
+                    threw_403_once["done"] = True
+                    raise urllib.error.HTTPError(
+                        url,
+                        403,
+                        "Forbidden",
+                        hdrs=None,  # type: ignore[arg-type]
+                        fp=io.BytesIO(exact_403_body.encode("utf-8")),
+                    )
+                payload = {
+                    "id": "t100",
+                    "messages": [
+                        {
+                            "id": f"m{i}",
+                            "threadId": "t100",
+                            "internalDate": str((1500000000 + i * 3600) * 1000),
+                            "payload": {
+                                "mimeType": "text/plain",
+                                "headers": [
+                                    {"name": "From", "value": "Shai <shai@gmail.com>" if i % 2 else "Amir <amir@gmail.com>"},
+                                    {"name": "To", "value": "Amir <amir@gmail.com>" if i % 2 else "Shai <shai@gmail.com>"},
+                                    {"name": "Subject", "value": "Centithread #99"},
+                                    {"name": "Message-ID", "value": f"<m{i}@gmail.com>"},
+                                ],
+                                "body": {"data": b64(f"Hello from email #{i}")},
+                            },
+                        }
+                        for i in (1, 2, 3)
+                    ],
+                }
+            else:
+                raise AssertionError(f"Unexpected URL called: {url}")
+
+            resp = mock.MagicMock()
+            resp.read.return_value = json.dumps(payload).encode("utf-8")
+            resp.__enter__.return_value = resp
+            return resp
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = LocalCache(Path(tmp) / "cache.sqlite")
+            try:
+                with (
+                    mock.patch("urllib.request.urlopen", side_effect=fake_urlopen),
+                    mock.patch("centithreader_cli.gmail_sync._QuotaPacer.notify_rate_limited"),
+                ):
+                    my_email, kept, skipped = sync_from_gmail(
+                        cache,
+                        access_token="fake_token",
+                        friend_email="amir@gmail.com",
+                    )
+                self.assertEqual(my_email, "shai@gmail.com")
+                self.assertEqual(kept, 3)
+                self.assertEqual(skipped, 0)
+                # Verify it fetched `threads/t100` (with 1 retry after 403) and NEVER `messages/m1..m3`
+                self.assertTrue(any("/threads/t100" in u for u in called_urls))
+                self.assertFalse(any("/messages/m" in u for u in called_urls))
+            finally:
+                cache.close()
+
 
 if __name__ == "__main__":
     unittest.main()
+
 

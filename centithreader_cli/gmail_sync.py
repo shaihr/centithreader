@@ -14,6 +14,7 @@ from pathlib import Path
 import re
 import secrets
 import shutil
+import threading
 import time
 from typing import Any
 import urllib.error
@@ -272,13 +273,83 @@ def get_valid_access_token(
     return str(saved["access_token"])
 
 
-def _gmail_get(endpoint: str, access_token: str, params: dict[str, str] | None = None) -> dict[str, Any]:
+class _QuotaPacer:
+    """Thread-safe token-bucket pacer keeping Gmail API usage strictly below 6,000 units/min."""
+
+    def __init__(self, units_per_minute: float = 4200.0, max_burst: float = 100.0) -> None:
+        self._rate = units_per_minute / 60.0  # 70 units/sec -> max 4,300 units in any 60s window
+        self._max_burst = max_burst
+        self._tokens = max_burst
+        self._last_refill = time.monotonic()
+        self._cooldown_until = 0.0
+        self._lock = threading.Lock()
+
+    def acquire(self, cost: float) -> None:
+        while True:
+            sleep_for = 0.0
+            with self._lock:
+                now = time.monotonic()
+                if now < self._cooldown_until:
+                    sleep_for = self._cooldown_until - now
+                else:
+                    elapsed = max(0.0, now - self._last_refill)
+                    self._last_refill = now
+                    self._tokens = min(self._max_burst, self._tokens + elapsed * self._rate)
+                    if self._tokens >= cost:
+                        self._tokens -= cost
+                        return
+                    sleep_for = (cost - self._tokens) / self._rate
+            if sleep_for > 0:
+                time.sleep(min(sleep_for, 5.0))
+
+    def notify_rate_limited(self, pause_seconds: float) -> None:
+        with self._lock:
+            now = time.monotonic()
+            target = now + pause_seconds
+            if target > self._cooldown_until:
+                self._cooldown_until = target
+                self._tokens = 0.0
+                self._last_refill = target
+                print(
+                    f"  [Gmail per-minute quota window reached — pausing {pause_seconds:.0f}s before continuing...]"
+                )
+
+
+def _is_gmail_rate_limit_http_error(code: int, detail: str) -> bool:
+    if code == 429:
+        return True
+    if code == 403:
+        markers = (
+            "rateLimitExceeded",
+            "userRateLimitExceeded",
+            "RATE_LIMIT_EXCEEDED",
+            "Quota exceeded",
+            "total_query_cost",
+        )
+        return any(m in detail for m in markers)
+    return False
+
+
+def _gmail_get(
+    endpoint: str,
+    access_token: str,
+    params: dict[str, str] | None = None,
+    *,
+    quota_cost: int = 5,
+    pacer: _QuotaPacer | None = None,
+) -> dict[str, Any]:
     url = f"{GMAIL_API_BASE}/{endpoint.lstrip('/')}"
     if params:
         url = f"{url}?{urllib.parse.urlencode(params)}"
 
-    backoff = 1.0
-    for attempt in range(6):
+    rate_limit_waits = (20.0, 25.0, 35.0, 45.0, 45.0, 60.0, 60.0)
+    transient_backoff = 1.5
+    max_attempts = 8
+
+    for attempt in range(max_attempts):
+        if pacer is not None:
+            pacer.acquire(float(quota_cost))
+
         req = urllib.request.Request(
             url,
             headers={
@@ -287,22 +358,90 @@ def _gmail_get(endpoint: str, access_token: str, params: dict[str, str] | None =
             },
         )
         try:
-            with urllib.request.urlopen(req, timeout=30) as resp:
+            with urllib.request.urlopen(req, timeout=40) as resp:
                 return json.loads(resp.read().decode("utf-8"))
         except urllib.error.HTTPError as err:
-            if err.code in {429, 500, 502, 503, 504} and attempt < 5:
-                time.sleep(backoff)
-                backoff = min(backoff * 2.0, 16.0)
-                continue
             detail = err.read().decode("utf-8", errors="replace")
+            if _is_gmail_rate_limit_http_error(err.code, detail) and attempt < max_attempts - 1:
+                pause = rate_limit_waits[min(attempt, len(rate_limit_waits) - 1)]
+                if pacer is not None:
+                    pacer.notify_rate_limited(pause)
+                else:
+                    time.sleep(pause)
+                continue
+            if err.code in {500, 502, 503, 504} and attempt < max_attempts - 1:
+                time.sleep(transient_backoff)
+                transient_backoff = min(transient_backoff * 2.0, 20.0)
+                continue
             raise RuntimeError(f"Gmail API error (HTTP {err.code}) on {endpoint}: {detail}") from err
         except urllib.error.URLError:
-            if attempt < 5:
-                time.sleep(backoff)
-                backoff = min(backoff * 2.0, 16.0)
+            if attempt < max_attempts - 1:
+                time.sleep(transient_backoff)
+                transient_backoff = min(transient_backoff * 2.0, 20.0)
                 continue
             raise
     raise RuntimeError(f"Retries exhausted calling Gmail API: {endpoint}")
+
+
+def _ingest_gmail_message_dict(
+    cache: LocalCache,
+    msg: dict[str, Any],
+    *,
+    my_email: str,
+    friend_email: str,
+    canon_friend: str,
+) -> bool:
+    """Validate, strip quotes, and upsert a single Gmail API `Message` resource.
+
+    Returns True if kept (1-on-1), False if skipped (group/chat/draft/trash).
+    """
+    mid = msg["id"]
+    label_ids = set(msg.get("labelIds") or [])
+    if label_ids & EXCLUDED_GMAIL_LABELS:
+        cache.mark_seen(mid, False)
+        return False
+
+    payload = msg.get("payload") or {}
+    headers: dict[str, list[str]] = defaultdict(list)
+    for h in payload.get("headers") or []:
+        name = (h.get("name") or "").lower()
+        val = h.get("value") or ""
+        if name and val:
+            headers[name].append(val)
+
+    if not is_strict_one_on_one(headers, my_email, friend_email):
+        cache.mark_seen(mid, False)
+        return False
+
+    from_addrs = extract_addresses(headers.get("from", []))
+    sender_name, sender_email = from_addrs[0]
+    sender_canon = canonical_email(sender_email)
+    subject_raw = decode_mime_header((headers.get("subject") or [""])[0])
+    rfc_msg_id = (headers.get("message-id") or [""])[0].strip()
+    date_hdr = (headers.get("date") or [None])[0]
+    internal_ms: int | None = None
+    if msg.get("internalDate"):
+        try:
+            internal_ms = int(msg["internalDate"])
+        except (ValueError, TypeError):
+            internal_ms = None
+    ts, date_iso = parse_date_header(date_hdr, internal_ms)
+
+    body = extract_body_from_gmail_payload(payload)
+    cache.upsert_message(
+        gmail_id=mid,
+        rfc_msg_id=rfc_msg_id,
+        thread_id=msg.get("threadId") or mid,
+        sender_canon=sender_canon,
+        sender_name=sender_name,
+        sender_email=sender_email,
+        partner_canon=canon_friend,
+        subject_raw=subject_raw,
+        ts=ts,
+        date_iso=date_iso,
+        body=body,
+    )
+    return True
 
 
 def sync_from_gmail(
@@ -311,13 +450,19 @@ def sync_from_gmail(
     access_token: str,
     friend_email: str,
     my_email_override: str | None = None,
-    workers: int = 8,
+    workers: int = 4,
+    units_per_minute: float = 4200.0,
 ) -> tuple[str, int, int]:
     """Incrementally sync 1-on-1 emails with `friend_email` into `cache`.
 
+    Uses `threads.get` whenever a thread has 2+ unseen messages (fetching all 100 emails
+    of a centithread in 1 API call costing 10 units instead of 100 calls costing 500 units!)
+    and paces requests strictly below GCP's 6,000 units/minute quota.
+
     Returns `(my_email, newly_downloaded_kept, skipped_group_or_other)`.
     """
-    profile = _gmail_get("profile", access_token)
+    pacer = _QuotaPacer(units_per_minute=units_per_minute)
+    profile = _gmail_get("profile", access_token, quota_cost=1, pacer=pacer)
     my_email = (my_email_override or profile.get("emailAddress") or "").strip()
     if not my_email:
         raise RuntimeError("Could not determine your Gmail address from profile.")
@@ -329,92 +474,100 @@ def sync_from_gmail(
     query = f"(from:{friend_email.strip()} OR to:{friend_email.strip()}) -in:chats -in:drafts -in:trash -in:spam"
     print(f"Checking Gmail ({my_email}) for messages with {friend_email.strip()}...")
 
-    all_ids: list[str] = []
+    all_items: list[tuple[str, str]] = []
     page_token: str | None = None
     while True:
         params: dict[str, str] = {"q": query, "maxResults": "500"}
         if page_token:
             params["pageToken"] = page_token
-        page = _gmail_get("messages", access_token, params)
+        page = _gmail_get("messages", access_token, params, quota_cost=5, pacer=pacer)
         for item in page.get("messages") or []:
             mid = item.get("id")
             if mid:
-                all_ids.append(mid)
+                tid = item.get("threadId") or mid
+                all_items.append((mid, tid))
         page_token = page.get("nextPageToken")
         if not page_token:
             break
 
-    seen_ids = cache.get_seen_gmail_ids()
-    unseen_ids = [mid for mid in all_ids if mid not in seen_ids]
+    seen_ids = set(cache.get_seen_gmail_ids())
+    unseen_by_thread: dict[str, list[str]] = defaultdict(list)
+    unseen_total = 0
+    for mid, tid in all_items:
+        if mid not in seen_ids:
+            unseen_by_thread[tid].append(mid)
+            unseen_total += 1
 
-    if not unseen_ids:
-        print(f"Already up to date ({len(all_ids)} Gmail messages checked, 0 new).")
+    if unseen_total == 0:
+        print(f"Already up to date ({len(all_items)} Gmail messages checked, 0 new).")
         return my_email, 0, 0
 
-    print(f"Found {len(unseen_ids)} new message(s) to inspect (out of {len(all_ids)} total matches)...")
+    # Build optimal work units:
+    # - 2+ unseen messages in thread -> 1 `threads.get` call (10 quota units for up to 100+ messages!)
+    # - 1 unseen message in thread   -> 1 `messages.get` call (5 quota units)
+    work_units: list[tuple[str, str]] = []
+    for tid, mids in unseen_by_thread.items():
+        if len(mids) >= 2:
+            work_units.append(("thread", tid))
+        else:
+            work_units.append(("message", mids[0]))
 
-    def fetch_one(mid: str) -> dict[str, Any]:
-        return _gmail_get(f"messages/{mid}", access_token, {"format": "full"})
+    print(
+        f"Found {unseen_total:,} new message(s) across {len(work_units):,} thread/message fetch(es) "
+        f"(out of {len(all_items):,} total matches)..."
+    )
+
+    def fetch_unit(kind: str, target_id: str) -> list[dict[str, Any]]:
+        if kind == "thread":
+            t_obj = _gmail_get(
+                f"threads/{target_id}",
+                access_token,
+                {"format": "full"},
+                quota_cost=10,
+                pacer=pacer,
+            )
+            return list(t_obj.get("messages") or [])
+        m_obj = _gmail_get(
+            f"messages/{target_id}",
+            access_token,
+            {"format": "full"},
+            quota_cost=5,
+            pacer=pacer,
+        )
+        return [m_obj]
 
     kept_count = 0
     skipped_count = 0
-    processed = 0
+    completed_units = 0
+    total_units = len(work_units)
 
-    with ThreadPoolExecutor(max_workers=max(1, min(workers, 12))) as pool:
-        futures = {pool.submit(fetch_one, mid): mid for mid in unseen_ids}
+    with ThreadPoolExecutor(max_workers=max(1, min(workers, 6))) as pool:
+        futures = {pool.submit(fetch_unit, kind, tid): (kind, tid) for kind, tid in work_units}
         for fut in as_completed(futures):
-            msg = fut.result()
-            processed += 1
-            mid = msg["id"]
-            label_ids = set(msg.get("labelIds") or [])
-            if label_ids & EXCLUDED_GMAIL_LABELS:
-                cache.mark_seen(mid, False)
-                skipped_count += 1
-                continue
+            msg_list = fut.result()
+            completed_units += 1
 
-            payload = msg.get("payload") or {}
-            headers: dict[str, list[str]] = defaultdict(list)
-            for h in payload.get("headers") or []:
-                name = (h.get("name") or "").lower()
-                val = h.get("value") or ""
-                if name and val:
-                    headers[name].append(val)
+            for msg in msg_list:
+                mid = msg.get("id")
+                if not mid or mid in seen_ids:
+                    continue
+                seen_ids.add(mid)
+                if _ingest_gmail_message_dict(
+                    cache,
+                    msg,
+                    my_email=my_email,
+                    friend_email=friend_email,
+                    canon_friend=canon_friend,
+                ):
+                    kept_count += 1
+                else:
+                    skipped_count += 1
 
-            if not is_strict_one_on_one(headers, my_email, friend_email):
-                cache.mark_seen(mid, False)
-                skipped_count += 1
-                continue
-
-            from_addrs = extract_addresses(headers.get("from", []))
-            sender_name, sender_email = from_addrs[0]
-            sender_canon = canonical_email(sender_email)
-            subject_raw = decode_mime_header((headers.get("subject") or [""])[0])
-            rfc_msg_id = (headers.get("message-id") or [""])[0].strip()
-            date_hdr = (headers.get("date") or [None])[0]
-            internal_ms = int(msg["internalDate"]) if msg.get("internalDate") else None
-            ts, date_iso = parse_date_header(date_hdr, internal_ms)
-
-            body = extract_body_from_gmail_payload(payload)
-            cache.upsert_message(
-                gmail_id=mid,
-                rfc_msg_id=rfc_msg_id,
-                thread_id=msg.get("threadId") or mid,
-                sender_canon=sender_canon,
-                sender_name=sender_name,
-                sender_email=sender_email,
-                partner_canon=canon_friend,
-                subject_raw=subject_raw,
-                ts=ts,
-                date_iso=date_iso,
-                body=body,
-            )
-            kept_count += 1
-
-            if processed % 100 == 0 or processed == len(unseen_ids):
+            if completed_units % 25 == 0 or completed_units == total_units:
                 cache.commit()
                 print(
-                    f"  Processed {processed}/{len(unseen_ids)} "
-                    f"(kept {kept_count} 1-on-1, skipped {skipped_count} group/other)"
+                    f"  Fetched {completed_units:,}/{total_units:,} threads/batches "
+                    f"(kept {kept_count:,} 1-on-1 emails, skipped {skipped_count:,} group/other)"
                 )
 
     cache.commit()
