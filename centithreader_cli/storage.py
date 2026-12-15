@@ -272,3 +272,59 @@ class LocalCache:
             },
             "threads": raw_threads,
         }
+
+    def seed_from_archive(self, archive: dict[str, Any]) -> int:
+        """Pre-populate cache from an already-decrypted `archive.enc` (skips demo archives).
+
+        Enables stateless incremental sync in Google Colab with zero Google Drive permissions!
+        """
+        if archive.get("demo"):
+            return 0
+
+        participants = archive.get("participants") or {}
+        me = participants.get("me") or {}
+        friend = participants.get("friend") or {}
+        my_email = (me.get("email") or "").strip()
+        friend_email = (friend.get("email") or "").strip()
+        if not my_email or not friend_email:
+            return 0
+
+        canon_me = canonical_email(my_email)
+        canon_friend = canonical_email(friend_email)
+        my_name = (me.get("name") or "").strip()
+        friend_name = (friend.get("name") or "").strip()
+
+        self.set_meta("my_email", my_email)
+        self.set_meta("friend_email", friend_email)
+        if my_name:
+            self.set_meta("my_name", my_name)
+        if friend_name:
+            self.set_meta("friend_name", friend_name)
+
+        seeded = 0
+        for thread in archive.get("threads") or []:
+            tid = str(thread.get("id") or "")
+            subject = str(thread.get("subject") or "")
+            for msg in thread.get("messages") or []:
+                mid = str(msg.get("id") or "")
+                if not mid or not tid:
+                    continue
+                is_me = msg.get("from") == "me"
+                self.upsert_message(
+                    gmail_id=mid,
+                    rfc_msg_id="",
+                    thread_id=tid,
+                    sender_canon=canon_me if is_me else canon_friend,
+                    sender_name=my_name if is_me else friend_name,
+                    sender_email=my_email if is_me else friend_email,
+                    partner_canon=canon_friend,
+                    subject_raw=subject,
+                    ts=int(msg.get("ts") or 0),
+                    date_iso=str(msg.get("dateIso") or ""),
+                    body=str(msg.get("body") or ""),
+                )
+                seeded += 1
+
+        self.commit()
+        return seeded
+

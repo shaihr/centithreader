@@ -251,6 +251,22 @@ class ParserAndCryptoTests(unittest.TestCase):
             self.assertIn('"count":2', proc.stdout)
             self.assertIn('"secondBody":"Reply number two!"', proc.stdout)
 
+            # Verify Drive-free stateless seeding from decrypted archive
+            ephemeral_cache = LocalCache(tmp_path / "ephemeral.sqlite")
+            try:
+                seeded = ephemeral_cache.seed_from_archive(roundtrip)
+                self.assertEqual(seeded, 2)
+                self.assertEqual(len(ephemeral_cache.get_seen_gmail_ids()), 2)
+                rebuilt = ephemeral_cache.build_archive(
+                    my_email="shai@gmail.com",
+                    friend_email="amir@gmail.com",
+                )
+                self.assertEqual(rebuilt["stats"]["messageCount"], 2)
+                self.assertEqual(rebuilt["threads"][0]["messages"][1]["body"], "Reply number two!")
+            finally:
+                ephemeral_cache.close()
+
 
 if __name__ == "__main__":
     unittest.main()
+
