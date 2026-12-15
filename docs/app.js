@@ -76,7 +76,6 @@
     letterBody: document.getElementById("letter-body"),
     archiveSummaryFooter: document.getElementById("archive-summary-footer"),
     shareLetterBtn: document.getElementById("share-letter-btn"),
-    shareInviteBtn: document.getElementById("share-invite-btn"),
     fontDecreaseBtn: document.getElementById("font-decrease-btn"),
     fontIncreaseBtn: document.getElementById("font-increase-btn"),
 
@@ -1236,19 +1235,6 @@
       const url = `${base}#m=${encodeURIComponent(entry.msg.id)}`;
       const title = `Centithreader · Thread #${entry.thread.num} (#${entry.msgIdxInThread + 1})`;
       shareOrCopyUrl(url, title, "Copied link to this letter");
-    });
-
-    el.shareInviteBtn?.addEventListener("click", () => {
-      if (!state.activePassphrase) return;
-      const base = `${window.location.origin}${window.location.pathname}`;
-      const entry = state.flatMessages[state.currentGlobalIdx];
-      const msgSuffix = entry ? `&m=${encodeURIComponent(entry.msg.id)}` : "";
-      const url = `${base}#key=${encodeURIComponent(state.activePassphrase)}${msgSuffix}`;
-      shareOrCopyUrl(
-        url,
-        "Centithreader",
-        "Copied WhatsApp unlock link (passphrase included)"
-      );
     });
 
     // Browser Back/Forward support across visited letters
