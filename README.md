@@ -28,7 +28,7 @@ A private, offline-first Progressive Web App (PWA) for reading, searching, and r
 
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/shaihr/centithreader/blob/main/colab_sync.ipynb)
 
-You don't need Python installed on your laptop—[`colab_sync.ipynb`](colab_sync.ipynb) runs entirely in Google Colab and stores your private OAuth token & SQLite message cache inside your own Google Drive (`MyDrive/centithreader_private/`) so future updates take ~10 seconds.
+You don't need Python installed on your laptop—[`colab_sync.ipynb`](colab_sync.ipynb) runs entirely in Google Colab with **zero Google Drive permissions** (using ephemeral `/tmp` memory and seeding incremental runs directly from your existing encrypted `archive.enc`).
 
 ### One-Time Checklist in Your GCP Project (`emaildownloader-439618`)
 
